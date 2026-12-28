@@ -1,0 +1,20 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0.0",
+	"FriendlyName": "iOS Debugger UI Bridge",
+	"Description": "Modular, zero-coupling Unreal Engine plugin for UI debugging (viewport, DPI scale, SafeZone, UMG widget dump, PIE device presets, and iOS foldable hinge posture logging) compatible with iOSDebugger.",
+	"Category": "Debugging",
+	"CreatedBy": "iOSDebugger",
+	"CanContainContent": false,
+	"IsBetaVersion": false,
+	"IsExperimentalVersion": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "iOSDebuggerBridge",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}

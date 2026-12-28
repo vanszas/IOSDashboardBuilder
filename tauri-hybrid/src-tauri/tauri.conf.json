@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "IOSDashboard",
+  "version": "0.1.0",
+  "identifier": "com.iosdashboard.hybrid",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "IOSDashboard (Rust Hybrid)",
+        "width": 1440,
+        "height": 880,
+        "minWidth": 960,
+        "minHeight": 620,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  }
+}

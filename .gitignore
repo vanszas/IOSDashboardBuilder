@@ -1,0 +1,34 @@
+# Python / venv
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Build artifacts & caches
+dist/
+build/
+dist_*/
+build_*/
+ff_launch_*.txt
+tauri-hybrid/src-tauri/target/
+*.lnk
+*.log
+latest_screenshot.png
+
+# Secrets, SSH keys, certificates & local configs
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.p8
+*.mobileprovision
+*.cer
+*.pfx
+*.keystore
+*.jks
+config/mac.json
+profiles/*.json
+*secret*
+*credential*
+*token*

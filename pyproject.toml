@@ -1,0 +1,10 @@
+[project]
+name = "ios-debugger"
+version = "0.1.0"
+description = "Minimalist iOS Layout, Live Mirror & USB Debugger"
+requires-python = ">=3.12"
+dependencies = [
+    "pywebview>=5.0",
+    "pymobiledevice3>=4.0",
+    "pyinstaller>=6.0",
+]
