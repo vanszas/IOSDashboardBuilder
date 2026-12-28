@@ -28,6 +28,7 @@ latest_screenshot.png
 *.keystore
 *.jks
 config/mac.json
+crash_history/
 profiles/*.json
 *secret*
 *credential*

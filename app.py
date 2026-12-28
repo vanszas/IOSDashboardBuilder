@@ -90,6 +90,42 @@ def _run_ipa_install_thread(ipa_path: str, delete_after: bool = False, base_pct:
     threading.Thread(target=_worker, daemon=True).start()
 
 
+def _win_pick_dialog(mode: str = "file", filter_str: str = "All files (*.*)|*.*") -> str:
+    """Open a TopMost native Windows file or folder dialog (thread-safe, works in Tauri/headless mode)."""
+    if mode == "folder":
+        code = (
+            "import tkinter as tk; from tkinter import filedialog; "
+            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); r.update(); "
+            "p = filedialog.askdirectory(parent=r); "
+            "print(p or '', end=''); r.destroy()"
+        )
+    else:
+        # Convert WinForms filter 'Label (*.ipa)|*.ipa|All (*.*)|*.*' -> tkinter tuples
+        parts = [x.strip() for x in filter_str.split("|")]
+        ftypes = [(parts[i], parts[i + 1].replace(";", " ")) for i in range(0, len(parts) - 1, 2)]
+        if not ftypes:
+            ftypes = [("All files", "*.*")]
+        ft_repr = repr(ftypes)
+        code = (
+            "import tkinter as tk; from tkinter import filedialog; "
+            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); r.update(); "
+            f"p = filedialog.askopenfilename(parent=r, filetypes={ft_repr}); "
+            "print(p or '', end=''); r.destroy()"
+        )
+    py_exe = sys.executable
+    if py_exe.lower().endswith("pythonw.exe"):
+        cand = py_exe[:-5] + ".exe"
+        if os.path.exists(cand):
+            py_exe = cand
+    proc = subprocess.run(
+        [py_exe, "-c", code],
+        capture_output=True, text=True, creationflags=0x08000000,
+    )
+    if proc.returncode != 0:
+        logger.warning("_win_pick_dialog failed (rc=%s): %s", proc.returncode, (proc.stderr or "").strip())
+    return (proc.stdout or "").strip()
+
+
 def append_log(line: str) -> None:
     global LOG_SEQ, CURRENT_APP
     for exe in USER_APP_EXES:
@@ -695,7 +731,165 @@ async def _pull_crash_async(name: str, tmpdir: str):
         await crm.pull(tmpdir, safe_entry, progress_bar=False)
 
 
+def _audit_ipa_file(ipa_path: str) -> dict:
+    """Inspect an .ipa archive and return compact metadata, signing, and compression info."""
+    import plistlib, zipfile
+    p = Path(ipa_path)
+    if not p.is_file():
+        return {"ok": False, "error": f"File tidak ditemukan: {ipa_path}"}
+    disk_bytes = p.stat().st_size
+    out: dict = {
+        "ok": True,
+        "path": str(p),
+        "name": p.name,
+        "disk_mb": round(disk_bytes / 1048576, 1),
+        "uncompressed_mb": 0.0,
+        "entries": 0,
+        "zip_method": "STORED",
+        "config": "Development",
+        "bundle_id": "",
+        "version": "",
+        "build_version": "",
+        "min_ios": "",
+        "binary_name": "",
+        "binary_mb": 0.0,
+        "has_codesig": False,
+        "has_provision": False,
+        "provision_name": "",
+        "provision_expires": "",
+        "team_id": "",
+        "devices_count": 0,
+    }
+    try:
+        with zipfile.ZipFile(p, "r") as z:
+            infos = z.infolist()
+            out["entries"] = len(infos)
+            out["uncompressed_mb"] = round(sum(i.file_size for i in infos) / 1048576, 1)
+            names = [i.filename for i in infos]
+            out["has_codesig"] = any("_CodeSignature/CodeResources" in n for n in names)
+            out["has_provision"] = any(n.endswith("embedded.mobileprovision") for n in names)
+            deflated = any(i.compress_type == zipfile.ZIP_DEFLATED for i in infos if i.file_size > 1024)
+            out["zip_method"] = "DEFLATE" if deflated else "STORED"
+            ip_list = [n for n in names if n.endswith("/Info.plist") and n.count("/") == 2]
+            if ip_list:
+                pl = plistlib.loads(z.read(ip_list[0]))
+                out["bundle_id"] = str(pl.get("CFBundleIdentifier") or "")
+                out["version"] = str(pl.get("CFBundleShortVersionString") or "")
+                out["build_version"] = str(pl.get("CFBundleVersion") or "")
+                out["min_ios"] = str(pl.get("MinimumOSVersion") or "")
+                exec_name = str(pl.get("CFBundleExecutable") or "")
+                out["binary_name"] = exec_name
+                low_e = exec_name.lower()
+                if "shipping" in low_e:
+                    out["config"] = "Shipping"
+                elif "-test" in low_e:
+                    out["config"] = "Test"
+                app_dir = ip_list[0].rsplit("/", 1)[0]
+                bin_entry = f"{app_dir}/{exec_name}"
+                if exec_name and bin_entry in names:
+                    out["binary_mb"] = round(z.getinfo(bin_entry).file_size / 1048576, 1)
+            mp_list = [n for n in names if n.endswith("embedded.mobileprovision") and n.count("/") == 2]
+            if mp_list:
+                raw = z.read(mp_list[0])
+                s = raw.find(b"<?xml")
+                e = raw.find(b"</plist>")
+                if s >= 0 and e > s:
+                    mpl = plistlib.loads(raw[s:e + 8])
+                    out["provision_name"] = str(mpl.get("Name") or "")
+                    exp = mpl.get("ExpirationDate")
+                    out["provision_expires"] = exp.strftime("%Y-%m-%d") if exp else ""
+                    ents = mpl.get("Entitlements") or {}
+                    app_id = str(ents.get("application-identifier") or "")
+                    out["team_id"] = app_id.split(".", 1)[0] if "." in app_id else ""
+                    out["devices_count"] = len(mpl.get("ProvisionedDevices") or [])
+    except Exception as exc:
+        out["ok"] = False
+        out["error"] = str(exc)
+    return out
+
+
 SHOTS_DIR = Path.home() / "Pictures" / "iOSDebugger"
+CRASH_ARCHIVE_DIR = APP_DIR / "crash_history"
+
+
+def _save_crash_snapshot(ips_name: str, date_str: str = "", reason: str = "") -> dict:
+    """Save live syslog tail + .ips report + parsed metadata to crash_history/."""
+    CRASH_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+    safe_ips = Path(ips_name.replace("\\", "/").lstrip("/")).name if ips_name else "manual.ips"
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(safe_ips).stem)[:48]
+    snap_id = f"{stamp}_{slug}"
+    snap_dir = CRASH_ARCHIVE_DIR / snap_id
+    snap_dir.mkdir(parents=True, exist_ok=True)
+
+    with LOG_LOCK:
+        tail_lines = [line for _, line in list(LOG_BUFFER)[-500:]]
+    (snap_dir / "live_logs.txt").write_text("\n".join(tail_lines), encoding="utf-8")
+
+    meta: dict = {
+        "id": snap_id,
+        "name": safe_ips,
+        "date": date_str or _crash_fmt_dt(safe_ips) or datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "saved_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "reason": reason or "auto",
+        "log_lines": len(tail_lines),
+        "has_ips": False,
+        "app_name": "",
+        "os_version": "",
+        "signal": "",
+        "faulting_thread": "",
+    }
+
+    if ips_name and (ips_name.endswith(".ips") or ips_name.endswith(".crash")):
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                asyncio.run(_pull_crash_async(safe_ips, tmpdir))
+                target = Path(tmpdir) / safe_ips
+                if not target.is_file():
+                    matches = list(Path(tmpdir).rglob(safe_ips))
+                    target = matches[0] if matches else target
+                if target.is_file():
+                    raw = target.read_bytes()
+                    (snap_dir / "report.ips").write_bytes(raw)
+                    meta["has_ips"] = True
+                    txt = raw.decode("utf-8", errors="replace")
+                    lines = txt.splitlines()
+                    if lines:
+                        try:
+                            hdr = json.loads(lines[0])
+                            meta["app_name"] = str(hdr.get("app_name") or "")
+                            meta["os_version"] = str(hdr.get("os_version") or "")
+                        except Exception:
+                            pass
+                    if len(lines) > 1:
+                        try:
+                            body = json.loads("\n".join(lines[1:]))
+                            exc = body.get("exception") or {}
+                            meta["signal"] = str(exc.get("signal") or exc.get("type") or "")
+                            leg = body.get("legacyInfo") or {}
+                            tt = leg.get("threadTriggered") or {}
+                            meta["faulting_thread"] = str(tt.get("name") or body.get("faultingThread") or "")
+                        except Exception:
+                            pass
+        except Exception as exc:
+            logger.warning("Crash snapshot pull .ips failed for %s: %s", safe_ips, exc)
+
+    (snap_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta
+
+
+def _list_crash_snapshots() -> list[dict]:
+    if not CRASH_ARCHIVE_DIR.is_dir():
+        return []
+    items: list[dict] = []
+    for d in sorted(CRASH_ARCHIVE_DIR.iterdir(), reverse=True):
+        mf = d / "meta.json"
+        if d.is_dir() and mf.is_file():
+            try:
+                items.append(json.loads(mf.read_text(encoding="utf-8")))
+            except Exception:
+                pass
+    return items[:100]
 
 
 def _safe_seg(s, default="x"):
@@ -938,17 +1132,7 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         if path == "/pick-ipa":
             logger.info("/pick-ipa called")
             try:
-                ps = (
-                    "Add-Type -AssemblyName System.Windows.Forms; "
-                    "$d = New-Object System.Windows.Forms.OpenFileDialog; "
-                    "$d.Filter = 'iOS App (*.ipa)|*.ipa'; "
-                    "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }"
-                )
-                proc = subprocess.run(
-                    ["powershell", "-NoProfile", "-STA", "-Command", ps],
-                    capture_output=True, text=True, creationflags=0x08000000
-                )
-                chosen = proc.stdout.strip()
+                chosen = _win_pick_dialog("file", "iOS App (*.ipa)|*.ipa")
                 self._send_json(200, {"path": chosen or None})
             except Exception as exc:
                 logger.exception("/pick-ipa failed")
@@ -990,6 +1174,29 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(200, {"crashes": files, "items": items})
             except Exception as exc:
                 self._send_json(200, {"crashes": [], "items": [], "error": str(exc)})
+            return
+
+        if path == "/ipa-audit":
+            q_ia = urllib.parse.parse_qs(parsed.query)
+            ipa_p = (q_ia.get("path") or [""])[0].strip()
+            self._send_json(200, _audit_ipa_file(ipa_p))
+            return
+
+        if path == "/crash-archive":
+            self._send_json(200, {"root": str(CRASH_ARCHIVE_DIR), "items": _list_crash_snapshots()})
+            return
+
+        if path.startswith("/crash-archive/"):
+            snap_id = Path(urllib.parse.unquote(path[len("/crash-archive/"):]).replace("\\", "/").lstrip("/")).name
+            snap_dir = CRASH_ARCHIVE_DIR / snap_id
+            mf = snap_dir / "meta.json"
+            if not snap_dir.is_dir() or not mf.is_file():
+                self._send_json(404, {"error": "Snapshot tidak ditemukan"})
+                return
+            meta = json.loads(mf.read_text(encoding="utf-8"))
+            live = (snap_dir / "live_logs.txt").read_text(encoding="utf-8", errors="replace") if (snap_dir / "live_logs.txt").is_file() else ""
+            rep = (snap_dir / "report.ips").read_text(encoding="utf-8", errors="replace") if (snap_dir / "report.ips").is_file() else ""
+            self._send_json(200, {"meta": meta, "live_logs": live, "report": rep})
             return
 
         if path.startswith("/crashes/"):
@@ -1086,6 +1293,34 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed_post = urllib.parse.urlparse(self.path)
+        if parsed_post.path == "/crash-archive/save":
+            try:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                meta = _save_crash_snapshot(str(body.get("name") or ""), str(body.get("date") or ""), str(body.get("reason") or "auto"))
+                self._send_json(200, {"ok": True, "item": meta})
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)})
+            return
+        if parsed_post.path == "/crash-archive/open-folder":
+            CRASH_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+            if os.name == "nt":
+                os.startfile(str(CRASH_ARCHIVE_DIR))
+            self._send_json(200, {"ok": True, "path": str(CRASH_ARCHIVE_DIR)})
+            return
+        if parsed_post.path == "/crash-archive/delete":
+            try:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                snap_id = Path(str(body.get("id") or "").replace("\\", "/").lstrip("/")).name
+                snap_dir = CRASH_ARCHIVE_DIR / snap_id
+                if snap_id and snap_dir.is_dir():
+                    import shutil
+                    shutil.rmtree(snap_dir, ignore_errors=True)
+                self._send_json(200, {"ok": True})
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)})
+            return
         if parsed_post.path == "/ui/command":
             try:
                 length = int(self.headers.get("Content-Length", "0") or 0)
@@ -1094,6 +1329,13 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, "command": cmd})
             except Exception as exc:
                 self._send_json(400, {"error": str(exc)})
+            return
+        if parsed_post.path == "/app/shutdown":
+            def _bye():
+                time.sleep(0.15)
+                os._exit(0)
+            threading.Thread(target=_bye, daemon=True).start()
+            self._send_json(200, {"ok": True})
             return
         if parsed_post.path == "/app/restart":
             info = _app_version_info()
@@ -1124,13 +1366,16 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                     return
                 if parsed_post.path == "/build/open-uproject":
                     up = (body.get("path") or "").strip()
-                    if not up and webview.windows:
-                        res = webview.windows[0].create_file_dialog(
-                            webview.OPEN_DIALOG,
-                            allow_multiple=False,
-                            file_types=("Unreal Project (*.uproject)", "All files (*.*)"),
-                        )
-                        up = res[0] if res else ""
+                    if not up:
+                        if webview.windows:
+                            res = webview.windows[0].create_file_dialog(
+                                webview.OPEN_DIALOG,
+                                allow_multiple=False,
+                                file_types=("Unreal Project (*.uproject)", "All files (*.*)"),
+                            )
+                            up = res[0] if res else ""
+                        else:
+                            up = _win_pick_dialog("file", "Unreal Project (*.uproject)|*.uproject|All files (*.*)|*.*")
                     if not up:
                         self._send_json(200, {"cancelled": True})
                         return
@@ -1146,17 +1391,22 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                             file_types=("SSH Key (*.key;*.pem;*)", "All files (*.*)"),
                         )
                         picked = res[0] if res else ""
+                    else:
+                        picked = _win_pick_dialog("file", "SSH Key (*.key;*.pem;*)|*.key;*.pem;*|All files (*.*)|*.*")
                     self._send_json(200, {"ok": bool(picked), "path": picked, "cancelled": not picked})
                     return
                 if parsed_post.path == "/build/pick-output":
                     pid = (body.get("profile") or "FamilyFeud").strip()
                     out_dir = (body.get("output") or "").strip()
-                    if not out_dir and webview.windows:
-                        res = webview.windows[0].create_file_dialog(
-                            webview.FOLDER_DIALOG,
-                            allow_multiple=False,
-                        )
-                        out_dir = res[0] if res else ""
+                    if not out_dir:
+                        if webview.windows:
+                            res = webview.windows[0].create_file_dialog(
+                                webview.FOLDER_DIALOG,
+                                allow_multiple=False,
+                            )
+                            out_dir = res[0] if res else ""
+                        else:
+                            out_dir = _win_pick_dialog("folder")
                     if not out_dir:
                         self._send_json(200, {"cancelled": True})
                         return
@@ -1525,6 +1775,9 @@ def _find_latest_dashboard_exe() -> tuple[str, str]:
         root = exe_path.parent.parent.parent
     else:
         root = Path(__file__).resolve().parent
+    hybrid = root / "tauri-hybrid" / "src-tauri" / "target" / "release" / "ios-dashboard.exe"
+    if hybrid.is_file():
+        return ("hybrid", str(hybrid))
     best_ver = -1
     best_exe = ""
     if root.exists():

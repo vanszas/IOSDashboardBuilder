@@ -672,6 +672,10 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
           Build Pipeline
         </button>
+        <button class="nav-item" data-tab="crashes" title="Riwayat Crash Logs (auto-saved Live Logs + .ips)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          Crash Logs
+        </button>
         <button class="nav-item" data-tab="mcp" title="Status USB, Tunneld iOS 17+, dan Setup MCP Server">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/></svg>
           MCP &amp; Connector
@@ -767,6 +771,7 @@
             <select class="bp-filter" id="shotDateFilter" style="display:none;"><option value="ALL">Tanggal</option></select>
             <select class="bp-filter" id="shotHourFilter" style="width:86px;height:30px;" data-tip="Filter Jam"><option value="ALL">Jam</option></select>
             <select class="bp-filter" id="shotModeFilter" style="display:none;"><option value="ALL">Mode</option></select>
+            <select class="bp-filter" id="shotDeviceFilter" style="display:none;"><option value="ALL">Device</option></select>
             <select class="bp-filter" id="shotGroupBy" style="width:84px;height:30px;" data-tip="Grup berdasarkan Folder atau Waktu">
               <option value="folder">Folder</option>
               <option value="time">Waktu</option>
@@ -1017,6 +1022,44 @@
         </div>
       </section>
 
+      <section class="card viewport-card hidden" id="crashesView" style="display:flex;flex-direction:column;gap:10px;overflow:hidden;">
+        <div class="card-head" style="margin:0;flex-wrap:wrap;gap:8px;align-items:center;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="card-title" style="font-size:15px;">Crash Logs</span>
+            <span id="crashViewCount" style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:#FEE2E2;color:#991B1B;">0</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <input id="crashViewSearch" type="search" placeholder="Cari crash / signal / app..." style="padding:6px 10px;border:1px solid var(--line);border-radius:8px;font-size:12px;width:210px;background:var(--surface);">
+            <button class="pill-btn" id="cvSaveNowBtn" title="Simpan snapshot Live Logs saat ini">Save Logs Now</button>
+            <button class="pill-btn" id="cvOpenFolderBtn" title="Buka folder crash_history di Explorer" aria-label="Buka Folder" style="width:32px;height:32px;padding:0;display:inline-flex;align-items:center;justify-content:center;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            </button>
+            <button class="pill-btn" id="cvRefreshBtn" title="Refresh daftar crash" aria-label="Refresh" style="width:32px;height:32px;padding:0;display:inline-flex;align-items:center;justify-content:center;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+            </button>
+          </div>
+        </div>
+        <div style="flex:1;min-height:0;display:grid;grid-template-columns:340px 1fr;gap:10px;overflow:hidden;">
+          <div id="cvListPane" style="overflow-y:auto;border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px;background:var(--surface);"></div>
+          <div style="display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0;min-height:0;background:var(--surface);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div id="cvDetailMeta" style="font-size:12px;font-weight:700;color:var(--ink);">Pilih crash dari daftar kiri</div>
+              <div style="display:flex;gap:6px;">
+                <button class="pill-btn blue" id="cvTabLiveBtn">Live Logs</button>
+                <button class="pill-btn" id="cvTabIpsBtn">Crash .ips</button>
+                <button class="pill-btn" id="cvCopyBtn" title="Salin teks aktif" aria-label="Copy" style="width:32px;height:32px;padding:0;display:inline-flex;align-items:center;justify-content:center;">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                </button>
+                <button class="pill-btn" id="cvDeleteBtn" title="Hapus snapshot tersimpan" aria-label="Hapus" style="width:32px;height:32px;padding:0;display:inline-flex;align-items:center;justify-content:center;color:#991B1B;">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+                </button>
+              </div>
+            </div>
+            <pre id="cvDetailPre" style="flex:1;min-height:0;margin:0;padding:12px;border-radius:10px;background:#0F172A;color:#E2E8F0;font-size:11.5px;line-height:1.45;overflow:auto;white-space:pre-wrap;word-break:break-word;">Belum ada crash dipilih. Saat game crash terdeteksi, Live Logs + .ips otomatis disimpan di sini.</pre>
+          </div>
+        </div>
+      </section>
+
       <section class="card viewport-card hidden" id="mcpView" style="overflow-y:auto;">
         <div class="card-head">
           <div class="card-title">Connector Status &amp; MCP Setup</div>
@@ -1100,6 +1143,7 @@
                 <div id="ipaBarFill" style="width:0%;height:100%;background:var(--accent);transition:width 0.2s ease;"></div>
               </div>
               <div class="status" id="ipaStatus">Siap install .ipa via USB</div>
+              <div id="ipaAuditCard" class="hidden" style="width:100%;max-width:460px;padding:8px 10px;border-radius:10px;background:#F8FAFC;border:1px solid var(--line);font-size:11px;color:var(--ink);text-align:left;line-height:1.5;"></div>
               <input type="file" id="ipaFileInput" accept=".ipa" class="hidden">
             </div>
           </div>
@@ -1645,19 +1689,23 @@
       const isMcp = tab === 'mcp';
       const isShots = tab === 'shots';
       const isBuild = tab === 'build';
+      const isCrashes = tab === 'crashes';
       document.getElementById('viewportView').classList.toggle('hidden', !isViewport);
       document.getElementById('bottomPanel').classList.toggle('hidden', !isViewport);
       document.getElementById('panelResizer').classList.toggle('hidden', !isViewport);
       document.getElementById('shotsView').classList.toggle('hidden', !isShots);
       document.getElementById('buildView').classList.toggle('hidden', !isBuild);
+      document.getElementById('crashesView').classList.toggle('hidden', !isCrashes);
       document.getElementById('mcpView').classList.toggle('hidden', !isMcp);
-      document.getElementById('rightResizer').classList.toggle('hidden', isShots);
+      const hideRight = isShots || isCrashes;
+      document.getElementById('rightResizer').classList.toggle('hidden', hideRight);
       const rc = document.querySelector('.right-col');
-      if (rc) rc.classList.toggle('hidden', isShots);
-      document.getElementById('pageTitle').textContent = isMcp ? 'MCP & Connector' : isShots ? 'Screenshots' : isBuild ? 'Build Pipeline' : 'Viewport 3D';
+      if (rc) rc.classList.toggle('hidden', hideRight);
+      document.getElementById('pageTitle').textContent = isMcp ? 'MCP & Connector' : isShots ? 'Screenshots' : isBuild ? 'Build Pipeline' : isCrashes ? 'Crash Logs' : 'Viewport 3D';
       if (isMcp) refreshConnectorStatus();
       else if (isShots) renderShotGrid();
       else if (isBuild) { loadBuildProfiles(); pollBuildStatus(); }
+      else if (isCrashes) loadCrashWorkspace();
       else if (isViewport) resizeThree();
     };
   });
@@ -2309,13 +2357,15 @@
     const selDate = document.getElementById('shotDateFilter')?.value || 'ALL';
     const selHour = document.getElementById('shotHourFilter')?.value || 'ALL';
     const selMode = document.getElementById('shotModeFilter')?.value || 'ALL';
+    const selDev = document.getElementById('shotDeviceFilter')?.value || 'ALL';
     const q = (document.getElementById('shotSearchInput')?.value || '').trim().toLowerCase();
     return shotHistory.filter(s => {
       if (selApp !== 'ALL' && (s.app || 'General') !== selApp) return false;
       if (selDate !== 'ALL' && shotDatePart(s) !== selDate) return false;
       if (selHour !== 'ALL' && shotHourPart(s) !== selHour) return false;
       if (selMode !== 'ALL' && (s.mode || '') !== selMode) return false;
-      if (q && !`${s.name} ${s.spec} ${s.app} ${s.mode} ${s.timestamp}`.toLowerCase().includes(q)) return false;
+      if (selDev !== 'ALL' && (s.device || '') !== selDev) return false;
+      if (q && !`${s.name} ${s.spec} ${s.app} ${s.device} ${s.mode} ${s.timestamp}`.toLowerCase().includes(q)) return false;
       return true;
     });
   }
@@ -2459,20 +2509,29 @@
     const appSel = document.getElementById('shotAppFilter');
     const dateSel = document.getElementById('shotDateFilter');
     const modeSel = document.getElementById('shotModeFilter');
+    const devSel = document.getElementById('shotDeviceFilter');
     const curApp = appSel?.value || 'ALL';
     const curDate = dateSel?.value || 'ALL';
     const curMode = modeSel?.value || 'ALL';
+    const curDev = devSel?.value || 'ALL';
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const todayCnt = shotHistory.filter(s => shotDatePart(s) === todayStr).length;
     const apps = {};
     const modes = {};
+    const devs = {};
     const dates = {};
     shotHistory.forEach(s => {
       const a = s.app || 'General'; apps[a] = (apps[a] || 0) + 1;
       if (s.mode) modes[s.mode] = (modes[s.mode] || 0) + 1;
+      if (s.device) devs[s.device] = (devs[s.device] || 0) + 1;
       const d = shotDatePart(s); if (d) dates[d] = (dates[d] || 0) + 1;
     });
+    if (devSel) {
+      const prev = curDev;
+      devSel.innerHTML = '<option value="ALL">Device</option>' + Object.keys(devs).sort().map(dv => `<option value="${esc(dv)}">${esc(dv)}</option>`).join('');
+      if ([...devSel.options].some(o => o.value === prev)) devSel.value = prev;
+    }
     const mkBtn = (label, cnt, active, onClick) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -2481,9 +2540,18 @@
       b.onclick = () => { onClick(); shotPage = 1; renderShotGrid(); };
       return b;
     };
+    const MODE_ICONS = {
+      closed: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg>',
+      open_p: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg>',
+      open_l: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 12h20"/></svg>',
+      tent: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 19 12 5l9 14H3Z"/><path d="M12 5v14"/></svg>',
+      book: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 5h7a3 3 0 0 1 3 3v12a3 3 0 0 0-3-3H2V5Z"/><path d="M22 5h-7a3 3 0 0 0-3 3v12a3 3 0 0 1 3-3h7V5Z"/></svg>',
+      tabletop: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h14v9H5Z"/><path d="M2 19h20l-3-6H5l-3 6Z"/></svg>',
+    };
+    const MODE_LABELS = { closed: 'Closed (Tertutup)', open_p: 'Open Portrait', open_l: 'Open Landscape', tent: 'Tent Mode', book: 'Book Mode', tabletop: 'Tabletop Mode' };
     tree.innerHTML = '';
-    tree.appendChild(mkBtn('Semua', shotHistory.length, curApp === 'ALL' && curDate === 'ALL' && curMode === 'ALL', () => {
-      if (appSel) appSel.value = 'ALL'; if (dateSel) dateSel.value = 'ALL'; if (modeSel) modeSel.value = 'ALL';
+    tree.appendChild(mkBtn('Semua', shotHistory.length, curApp === 'ALL' && curDate === 'ALL' && curMode === 'ALL' && curDev === 'ALL', () => {
+      if (appSel) appSel.value = 'ALL'; if (dateSel) dateSel.value = 'ALL'; if (modeSel) modeSel.value = 'ALL'; if (devSel) devSel.value = 'ALL';
     }));
     if (todayCnt > 0) {
       tree.appendChild(mkBtn('Hari Ini', todayCnt, curDate === todayStr, () => {
@@ -2497,12 +2565,29 @@
         if (appSel) appSel.value = (curApp === a ? 'ALL' : a);
       })));
     }
+    const devKeys = Object.keys(devs).sort();
+    if (devKeys.length) {
+      const s = document.createElement('div'); s.className = 'shots-tree-sec'; s.textContent = 'Device (iPhone)'; tree.appendChild(s);
+      devKeys.forEach(dv => tree.appendChild(mkBtn(dv.replace(/_/g, ' '), devs[dv], curDev === dv, () => {
+        if (devSel) devSel.value = (curDev === dv ? 'ALL' : dv);
+      })));
+    }
     const modeKeys = Object.keys(modes).sort();
     if (modeKeys.length) {
       const s = document.createElement('div'); s.className = 'shots-tree-sec'; s.textContent = 'Mode'; tree.appendChild(s);
-      modeKeys.forEach(m => tree.appendChild(mkBtn(m, modes[m], curMode === m, () => {
-        if (modeSel) modeSel.value = (curMode === m ? 'ALL' : m);
-      })));
+      const mGrid = document.createElement('div');
+      mGrid.style.cssText = 'display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:2px 2px 4px;';
+      modeKeys.forEach(m => {
+        const mb = document.createElement('button');
+        mb.type = 'button';
+        mb.className = 'shot-ico-btn' + (curMode === m ? ' dark' : '');
+        mb.style.cssText = 'width:100%;height:34px;position:relative;gap:3px;';
+        mb.setAttribute('data-tip', `${MODE_LABELS[m] || m} (${modes[m]})`);
+        mb.innerHTML = `${MODE_ICONS[m] || MODE_ICONS.closed}<span style="font-size:9.5px;font-weight:700;opacity:0.8;">${modes[m]}</span>`;
+        mb.onclick = () => { if (modeSel) modeSel.value = (curMode === m ? 'ALL' : m); shotPage = 1; renderShotGrid(); };
+        mGrid.appendChild(mb);
+      });
+      tree.appendChild(mGrid);
     }
     const dateKeys = Object.keys(dates).sort().reverse().slice(0, 7);
     if (dateKeys.length) {
@@ -3318,22 +3403,131 @@
     } catch {}
   }
 
+  async function openCrashSnapshotModal(snapId) {
+    document.querySelectorAll('.crash-snap-modal').forEach(el => el.remove());
+    try {
+      const r = await fetch(`http://127.0.0.1:8765/crash-archive/${encodeURIComponent(snapId)}`, { cache: 'no-store' });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Gagal membuka snapshot');
+      const m = d.meta || {};
+      const modal = document.createElement('div');
+      modal.className = 'shot-modal crash-snap-modal';
+      modal.innerHTML = `<div class="shot-modal-card" style="width:min(860px,94vw);height:min(78vh,680px);display:flex;flex-direction:column;gap:8px;">
+        <div class="card-head" style="margin:0;align-items:center;">
+          <div><span class="card-title">${esc(m.app_name || m.name || snapId)}</span> <span style="font-size:11px;color:var(--muted);font-weight:600;">${esc(m.signal || '')} ${m.faulting_thread ? '• ' + esc(m.faulting_thread) : ''} • ${esc(m.date || m.saved_at || '')}</span></div>
+          <div style="display:flex;gap:6px;">
+            <button class="pill-btn blue" data-snap-tab="live">Live Logs (${m.log_lines || 0})</button>
+            <button class="pill-btn" data-snap-tab="ips">Crash .ips</button>
+            <button class="pill-btn" id="snapCopyBtn" title="Salin teks aktif ke clipboard">Copy</button>
+            <button class="pill-btn" data-close>Tutup</button>
+          </div>
+        </div>
+        <pre id="snapViewer" style="flex:1;margin:0;padding:10px;border-radius:10px;background:#0F172A;color:#E2E8F0;font-size:11px;line-height:1.45;overflow:auto;white-space:pre-wrap;word-break:break-word;"></pre>
+      </div>`;
+      const viewer = modal.querySelector('#snapViewer');
+      let curMode = 'live';
+      const render = () => {
+        viewer.textContent = curMode === 'live'
+          ? (d.live_logs || '(Tidak ada live log tersimpan saat crash terjadi)')
+          : (d.report || '(File .ips belum tersedia)');
+        modal.querySelectorAll('[data-snap-tab]').forEach(b => {
+          b.classList.toggle('blue', b.dataset.snapTab === curMode);
+        });
+      };
+      modal.querySelectorAll('[data-snap-tab]').forEach(b => {
+        b.onclick = () => { curMode = b.dataset.snapTab; render(); };
+      });
+      modal.querySelector('#snapCopyBtn').onclick = async () => {
+        try { await navigator.clipboard.writeText(viewer.textContent || ''); setStatus('Snapshot disalin ke clipboard.', 'ok'); } catch {}
+      };
+      modal.onclick = e => { if (e.target === modal || e.target.closest?.('[data-close]')) modal.remove(); };
+      render();
+      document.body.appendChild(modal);
+    } catch (e) {
+      setStatus(String(e), 'err');
+    }
+  }
+
   async function loadCrashes() {
     const box = document.getElementById('bpCrash');
     try {
-      const res = await fetch('http://127.0.0.1:8765/crashes', { cache: 'no-store' });
-      const data = await res.json();
+      const [ar, cr] = await Promise.all([
+        fetch('http://127.0.0.1:8765/crash-archive', { cache: 'no-store' }).catch(() => null),
+        fetch('http://127.0.0.1:8765/crashes', { cache: 'no-store' }).catch(() => null),
+      ]);
+      const arch = ar && ar.ok ? await ar.json() : { items: [] };
+      const data = cr && cr.ok ? await cr.json() : { items: [], crashes: [] };
       if (data.current_app && data.current_app !== currentOpenApp) {
         currentOpenApp = data.current_app;
         const curOpt = document.querySelector('#appFilter option[value="CURRENT"]');
         if (curOpt) curOpt.textContent = `App: ${currentOpenApp} (Open)`;
       }
+      box.innerHTML = '';
+
+      // 1. Riwayat Crash Tersimpan (Auto-Saved Live Logs + .ips)
+      const histHdr = document.createElement('div');
+      histHdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:4px 6px 8px;gap:8px;flex-wrap:wrap;';
+      histHdr.innerHTML = `<strong style="font-size:11.5px;color:var(--ink);">Riwayat Crash Tersimpan (${(arch.items || []).length})</strong>
+        <div style="display:flex;gap:6px;">
+          <button class="bp-btn" id="crashHistSaveNowBtn" title="Simpan snapshot Live Logs saat ini secara manual">Save Logs Now</button>
+          <button class="bp-btn" id="crashHistOpenBtn" title="Buka folder crash_history di Explorer">Folder</button>
+          <button class="bp-btn" id="crashHistRefreshBtn" title="Refresh daftar">↻</button>
+        </div>`;
+      box.appendChild(histHdr);
+      histHdr.querySelector('#crashHistSaveNowBtn').onclick = async () => {
+        await fetch('http://127.0.0.1:8765/crash-archive/save', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'manual_snapshot.log', reason: 'manual' })
+        }).catch(() => {});
+        loadCrashes();
+      };
+      histHdr.querySelector('#crashHistOpenBtn').onclick = () => {
+        fetch('http://127.0.0.1:8765/crash-archive/open-folder', { method: 'POST' }).catch(() => {});
+      };
+      histHdr.querySelector('#crashHistRefreshBtn').onclick = loadCrashes;
+
+      const archItems = arch.items || [];
+      if (!archItems.length) {
+        const empty = document.createElement('div');
+        empty.className = 'crash-row';
+        empty.innerHTML = '<div><strong>Belum ada riwayat tersimpan</strong><div style="font-size:11px;color:var(--muted)">Saat game crash terdeteksi, Live Logs + .ips otomatis disimpan di sini.</div></div>';
+        box.appendChild(empty);
+      } else {
+        archItems.forEach(m => {
+          const row = document.createElement('div');
+          row.className = 'crash-row';
+          row.style.cursor = 'pointer';
+          const badge = m.signal ? `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:#FEE2E2;color:#991B1B;font-weight:700;margin-left:6px;">${esc(m.signal)}</span>` : '';
+          row.innerHTML = `<div><strong>${esc(m.app_name || m.name)}</strong>${badge}<div style="font-size:11px;color:var(--muted)">${esc(m.date || m.saved_at || '')} • ${m.log_lines || 0} baris log${m.has_ips ? ' • .ips OK' : ''}${m.faulting_thread ? ' • ' + esc(m.faulting_thread) : ''}</div></div>
+            <div style="display:flex;gap:5px;"><button class="bp-btn" data-open>Buka</button><button class="bp-btn" data-del title="Hapus snapshot">✕</button></div>`;
+          row.onclick = () => openCrashSnapshotModal(m.id);
+          row.querySelector('[data-open]').onclick = e => { e.stopPropagation(); openCrashSnapshotModal(m.id); };
+          row.querySelector('[data-del]').onclick = async e => {
+            e.stopPropagation();
+            await fetch('http://127.0.0.1:8765/crash-archive/delete', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: m.id })
+            }).catch(() => {});
+            loadCrashes();
+          };
+          box.appendChild(row);
+        });
+      }
+
+      // 2. Live Crash Reports di iPhone
+      const devHdr = document.createElement('div');
+      devHdr.style.cssText = 'padding:12px 6px 4px;font-size:11.5px;font-weight:700;color:var(--muted);';
+      devHdr.textContent = 'File .ips di iPhone';
+      box.appendChild(devHdr);
+
       const list = data.items || (data.crashes || []).map(name => ({ name, date: '' }));
       if (list.length === 0) {
-        box.innerHTML = '<div class="crash-row"><div><strong>Tidak ada crash report</strong><div style="font-size:11px;color:var(--muted)">Hubungkan iPhone via USB untuk menarik .ips</div></div></div>';
+        const emptyDev = document.createElement('div');
+        emptyDev.className = 'crash-row';
+        emptyDev.innerHTML = '<div><strong>Tidak ada crash report di device</strong><div style="font-size:11px;color:var(--muted)">Hubungkan iPhone via USB untuk menarik .ips</div></div>';
+        box.appendChild(emptyDev);
         return;
       }
-      box.innerHTML = '';
       list.forEach(it => {
         const name = it.name || it;
         const row = document.createElement('div');
@@ -3386,6 +3580,12 @@
     };
   }
 
+  function isSystemCrashNoise(name) {
+    return /^ExcUserFault_/i.test(name)
+      || /\.(diskwrites_resource|cpu_resource|wakeups_resource)-/i.test(name)
+      || /^(WiFiLQMMetrics|LowBatteryLog|stacks|JetsamEvent|Analytics|log-aggregated|SiriSearchFeedback|ResetCounter|panic-full|CoreCapture|GeneralLog|DifferentialPrivacy|Retired)/i.test(name);
+  }
+
   async function watchNewCrashes() {
     if (!deviceConnected) return;
     try {
@@ -3396,28 +3596,165 @@
       if (!crashWatcherInit) {
         list.forEach(it => knownCrashes.add(it.name || it));
         crashWatcherInit = true;
-        const first = list[0];
-        if (first && first.date) {
-          const ts = Date.parse(first.date.replace(' ', 'T'));
+        const firstAppCrash = list.find(it => !isSystemCrashNoise(it.name || it));
+        if (firstAppCrash && firstAppCrash.date) {
+          const ts = Date.parse(firstAppCrash.date.replace(' ', 'T'));
           if (!Number.isNaN(ts) && (Date.now() - ts) < 10 * 60 * 1000) {
-            const cname = first.name || first;
+            const cname = firstAppCrash.name || firstAppCrash;
             setStatus(`Crash terbaru terdeteksi: ${cname}`, 'err');
-            openCrashPopup(cname, first.date);
+            openCrashPopup(cname, firstAppCrash.date);
           }
         }
         return;
       }
-      const newest = list.find(it => !knownCrashes.has(it.name || it));
+      const newest = list.find(it => !knownCrashes.has(it.name || it) && !isSystemCrashNoise(it.name || it));
       list.forEach(it => knownCrashes.add(it.name || it));
       if (newest) {
         const cname = newest.name || newest;
-        setStatus(`Crash baru terdeteksi: ${cname}`, 'err');
+        setStatus(`Crash baru terdeteksi & otomatis disimpan: ${cname}`, 'err');
+        fetch('http://127.0.0.1:8765/crash-archive/save', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: cname, date: newest.date || '', reason: 'auto' })
+        }).catch(() => {});
         openCrashPopup(cname, newest.date || '');
       }
     } catch {}
   }
 
   document.querySelector('[data-bptab="crash"]').addEventListener('click', loadCrashes);
+
+  // Dedicated Workspace View: Crash Logs (Auto-Saved History + Live Device .ips)
+  let _cvMode = 'live';
+  let _cvSelected = null; // { kind: 'arch'|'dev', id/name, meta, live, report }
+  let _cvAllArch = [];
+  let _cvAllDev = [];
+
+  function _cvRenderDetail() {
+    const pre = document.getElementById('cvDetailPre');
+    const meta = document.getElementById('cvDetailMeta');
+    const liveBtn = document.getElementById('cvTabLiveBtn');
+    const ipsBtn = document.getElementById('cvTabIpsBtn');
+    const delBtn = document.getElementById('cvDeleteBtn');
+    if (!pre || !meta) return;
+    if (liveBtn) liveBtn.classList.toggle('blue', _cvMode === 'live');
+    if (ipsBtn) ipsBtn.classList.toggle('blue', _cvMode === 'ips');
+    if (!_cvSelected) {
+      meta.textContent = 'Pilih crash dari daftar kiri';
+      pre.textContent = 'Belum ada crash dipilih. Saat game crash terdeteksi, Live Logs + .ips otomatis disimpan di sini.';
+      if (delBtn) delBtn.disabled = true;
+      return;
+    }
+    if (delBtn) delBtn.disabled = _cvSelected.kind !== 'arch';
+    const m = _cvSelected.meta || {};
+    meta.innerHTML = `${esc(m.app_name || m.name || '')} ${m.signal ? `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:#FEE2E2;color:#991B1B;margin-left:4px;">${esc(m.signal)}</span>` : ''}<span style="font-weight:500;color:var(--muted);margin-left:6px;">${esc(m.date || '')}${m.faulting_thread ? ' • ' + esc(m.faulting_thread) : ''}${m.os_version ? ' • ' + esc(m.os_version) : ''}</span>`;
+    pre.textContent = _cvMode === 'live'
+      ? (_cvSelected.live || '(Tidak ada live log tersimpan saat crash terjadi)')
+      : (_cvSelected.report || '(File .ips belum tersedia)');
+  }
+
+  function _cvRenderList() {
+    const pane = document.getElementById('cvListPane');
+    const badge = document.getElementById('crashViewCount');
+    const q = (document.getElementById('crashViewSearch')?.value || '').trim().toLowerCase();
+    if (!pane) return;
+    const archF = _cvAllArch.filter(m => !q || `${m.app_name || ''} ${m.name || ''} ${m.signal || ''} ${m.faulting_thread || ''} ${m.date || ''}`.toLowerCase().includes(q));
+    const devF = _cvAllDev.filter(it => !q || `${it.name || ''} ${it.date || ''}`.toLowerCase().includes(q));
+    if (badge) badge.textContent = String(archF.length);
+    pane.innerHTML = '';
+
+    const h1 = document.createElement('div');
+    h1.style.cssText = 'font-size:10.5px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;color:var(--muted);padding:2px 4px;';
+    h1.textContent = `Riwayat Tersimpan (${archF.length})`;
+    pane.appendChild(h1);
+
+    if (!archF.length) {
+      const em = document.createElement('div');
+      em.style.cssText = 'font-size:11.5px;color:var(--muted);padding:8px;border:1px dashed var(--line);border-radius:8px;';
+      em.textContent = 'Belum ada snapshot crash tersimpan.';
+      pane.appendChild(em);
+    } else {
+      archF.forEach(m => {
+        const active = _cvSelected && _cvSelected.kind === 'arch' && _cvSelected.id === m.id;
+        const row = document.createElement('div');
+        row.style.cssText = `padding:8px 10px;border-radius:9px;cursor:pointer;border:1px solid ${active ? '#93C5FD' : 'var(--line)'};background:${active ? '#EFF6FF' : '#fff'};`;
+        row.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><strong style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.app_name || m.name)}</strong>${m.signal ? `<span style="font-size:9.5px;padding:1px 6px;border-radius:99px;background:#FEE2E2;color:#991B1B;font-weight:700;flex-shrink:0;">${esc(m.signal)}</span>` : ''}</div><div style="font-size:10.5px;color:var(--muted);margin-top:2px;">${esc(m.date || m.saved_at || '')} • ${m.log_lines || 0} log${m.has_ips ? ' • .ips' : ''}</div>`;
+        row.onclick = async () => {
+          const r = await fetch(`http://127.0.0.1:8765/crash-archive/${encodeURIComponent(m.id)}`, { cache: 'no-store' });
+          const d = await r.json();
+          _cvSelected = { kind: 'arch', id: m.id, meta: d.meta || m, live: d.live_logs || '', report: d.report || '' };
+          _cvRenderList(); _cvRenderDetail();
+        };
+        pane.appendChild(row);
+      });
+    }
+
+    const h2 = document.createElement('div');
+    h2.style.cssText = 'font-size:10.5px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;color:var(--muted);padding:10px 4px 2px;';
+    h2.textContent = `File .ips di iPhone (${devF.length})`;
+    pane.appendChild(h2);
+
+    devF.forEach(it => {
+      const name = it.name || it;
+      const active = _cvSelected && _cvSelected.kind === 'dev' && _cvSelected.id === name;
+      const row = document.createElement('div');
+      row.style.cssText = `padding:7px 10px;border-radius:9px;cursor:pointer;border:1px solid ${active ? '#93C5FD' : 'var(--line)'};background:${active ? '#EFF6FF' : '#fff'};`;
+      row.innerHTML = `<div style="font-size:11.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(name)}</div><div style="font-size:10.5px;color:var(--muted);">${esc(it.date || '')}</div>`;
+      row.onclick = async () => {
+        _cvMode = 'ips';
+        _cvSelected = { kind: 'dev', id: name, meta: { name, date: it.date || '' }, live: '', report: 'Memuat .ips...' };
+        _cvRenderList(); _cvRenderDetail();
+        try {
+          const r = await fetch(`http://127.0.0.1:8765/crashes/${encodeURIComponent(name)}`, { cache: 'no-store' });
+          _cvSelected.report = await r.text();
+        } catch (e) { _cvSelected.report = String(e); }
+        _cvRenderDetail();
+      };
+      pane.appendChild(row);
+    });
+  }
+
+  async function loadCrashWorkspace() {
+    try {
+      const [ar, cr] = await Promise.all([
+        fetch('http://127.0.0.1:8765/crash-archive', { cache: 'no-store' }).catch(() => null),
+        fetch('http://127.0.0.1:8765/crashes', { cache: 'no-store' }).catch(() => null),
+      ]);
+      const arch = ar && ar.ok ? await ar.json() : { items: [] };
+      const dev = cr && cr.ok ? await cr.json() : { items: [] };
+      _cvAllArch = arch.items || [];
+      _cvAllDev = dev.items || (dev.crashes || []).map(name => ({ name, date: '' }));
+      _cvRenderList();
+      _cvRenderDetail();
+    } catch {}
+  }
+
+  document.getElementById('crashViewSearch')?.addEventListener('input', _cvRenderList);
+  document.getElementById('cvRefreshBtn')?.addEventListener('click', loadCrashWorkspace);
+  document.getElementById('cvOpenFolderBtn')?.addEventListener('click', () => {
+    fetch('http://127.0.0.1:8765/crash-archive/open-folder', { method: 'POST' }).catch(() => {});
+  });
+  document.getElementById('cvSaveNowBtn')?.addEventListener('click', async () => {
+    await fetch('http://127.0.0.1:8765/crash-archive/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'manual_snapshot.log', reason: 'manual' })
+    }).catch(() => {});
+    loadCrashWorkspace();
+  });
+  document.getElementById('cvTabLiveBtn')?.addEventListener('click', () => { _cvMode = 'live'; _cvRenderDetail(); });
+  document.getElementById('cvTabIpsBtn')?.addEventListener('click', () => { _cvMode = 'ips'; _cvRenderDetail(); });
+  document.getElementById('cvCopyBtn')?.addEventListener('click', async () => {
+    const txt = document.getElementById('cvDetailPre')?.textContent || '';
+    try { await navigator.clipboard.writeText(txt); setStatus('Log disalin ke clipboard.', 'ok'); } catch {}
+  });
+  document.getElementById('cvDeleteBtn')?.addEventListener('click', async () => {
+    if (!_cvSelected || _cvSelected.kind !== 'arch') return;
+    await fetch('http://127.0.0.1:8765/crash-archive/delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: _cvSelected.id })
+    }).catch(() => {});
+    _cvSelected = null;
+    loadCrashWorkspace();
+  });
   setInterval(pollDevices, 3000);
   setInterval(pollLogs, 1500);
   setInterval(pollDuoState, 200);
@@ -3849,7 +4186,7 @@
     const actionLabel = action === 'cook' ? 'Cook Only' : action === 'engine' ? 'Build Engine / Target' : 'Package Game';
 
     // Pre-flight checks + storage warning popup (based on real past failure history)
-    let macInfo = null, winInfo = null, pfChecks = [];
+    let macInfo = null, winInfo = null, pfChecks = [], kcReady = true;
     try {
       const [sr, pr] = await Promise.all([
         fetch(`http://127.0.0.1:8765/build/storage?path=${encodeURIComponent(uproj)}`, { cache: 'no-store' }),
@@ -3859,6 +4196,7 @@
       const pd = await pr.json();
       macInfo = sd.mac; winInfo = sd.windows;
       pfChecks = pd.checks || [];
+      if (typeof pd.keychain_ready === 'boolean') kcReady = pd.keychain_ready;
     } catch {}
     const pfHtml = pfChecks.length ? `<div style="display:flex;flex-direction:column;gap:4px;">${pfChecks.map(c => {
       const bg = c.level === 'err' ? '#FEF2F2' : c.level === 'warn' ? '#FFFBEB' : '#ECFDF5';
@@ -3880,12 +4218,50 @@
     const macCardHtml = !isWin ? `<div style="padding:9px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--line);"><div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;">Mac (Before → Est. After)</div><strong style="font-size:14px;color:${macLow ? '#DC2626' : '#0F172A'};">${macInfo && macInfo.ok ? `${macInfo.avail_gb} GB → ${macEstAfter} GB` : 'N/A'}</strong><div style="font-size:11px;color:var(--muted);">${macInfo && macInfo.ok ? `${macInfo.used_gb} / ${macInfo.total_gb} GB (${macInfo.pct_used}%)` : 'Gagal baca Mac'}</div></div>` : '';
     const winCardHtml = isWin ? `<div style="padding:9px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--line);"><div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;">Windows (Before → Est. After)</div><strong style="font-size:14px;color:${winLow ? '#DC2626' : '#0F172A'};">${winInfo && winInfo.ok ? `${winInfo.avail_gb} GB → ${winEstAfter} GB` : 'N/A'}</strong><div style="font-size:11px;color:var(--muted);">${winInfo && winInfo.ok ? `${esc(winInfo.drive)} ${winInfo.used_gb} / ${winInfo.total_gb} GB (${winInfo.pct_used}%)` : 'Gagal baca Windows'}</div></div>` : '';
 
+    const needKc = !isWin && action === 'package' && !kcReady;
+    const kcBoxHtml = needKc
+      ? `<div style="padding:10px 12px;border-radius:10px;background:#FFFBEB;border:1px solid #FCD34D;display:flex;flex-direction:column;gap:6px;"><div style="font-size:11.5px;font-weight:700;color:#92400E;">Unlock Mac Keychain untuk CodeSign</div><input id="bldConfirmKcPass" type="password" autocomplete="off" placeholder="Password login Mac (disimpan terenkripsi Windows DPAPI — cukup sekali)" style="padding:7px 10px;border:1px solid #F59E0B;border-radius:8px;font-size:12px;background:#fff;"><div id="bldConfirmKcErr" style="font-size:11px;color:#991B1B;display:none;"></div></div>`
+      : '';
+
     document.querySelectorAll('.bld-confirm-modal').forEach(el => el.remove());
     const modal = document.createElement('div');
     modal.className = 'shot-modal bld-confirm-modal';
-    modal.innerHTML = `<div class="shot-modal-card" style="width:min(540px,92vw);"><div class="card-head" style="margin:0"><span class="card-title">Konfirmasi ${esc(actionLabel)} (${esc(platform)})</span><button class="pill-btn" data-close>Tutup</button></div>${warnHtml}${pfHtml}<div style="display:grid;grid-template-columns:1fr;gap:8px;font-size:12px;">${isWin ? winCardHtml : macCardHtml}</div><div style="font-size:11.5px;color:var(--muted);line-height:1.5;">Project: <strong>${esc(profile)}</strong> • Mode: <strong>${esc(actionLabel)}</strong> • Config: <strong>${esc(config)}</strong><br>Output: <code>${esc(isWin ? outWin : outMac)}</code></div><div class="top-actions" style="justify-content:flex-end;"><button class="pill-btn" data-close>Batal</button><button class="pill-btn blue" id="bldConfirmGoBtn">${(macLow || winLow) ? 'Tetap Lanjutkan' : 'Mulai ' + esc(actionLabel)}</button></div></div>`;
-    modal.onclick = e => { if (e.target === modal || e.target.hasAttribute('data-close')) modal.remove(); };
-    modal.querySelector('#bldConfirmGoBtn').onclick = async () => {
+    modal.innerHTML = `<div class="shot-modal-card" style="width:min(540px,92vw);"><div class="card-head" style="margin:0"><span class="card-title">Konfirmasi ${esc(actionLabel)} (${esc(platform)})</span><button class="pill-btn" data-close>Tutup</button></div>${warnHtml}${pfHtml}${kcBoxHtml}<div style="display:grid;grid-template-columns:1fr;gap:8px;font-size:12px;">${isWin ? winCardHtml : macCardHtml}</div><div style="font-size:11.5px;color:var(--muted);line-height:1.5;">Project: <strong>${esc(profile)}</strong> • Mode: <strong>${esc(actionLabel)}</strong> • Config: <strong>${esc(config)}</strong><br>Output: <code>${esc(isWin ? outWin : outMac)}</code></div><div class="top-actions" style="justify-content:flex-end;"><button class="pill-btn" data-close>Batal</button><button class="pill-btn blue" id="bldConfirmGoBtn">${(macLow || winLow) ? 'Tetap Lanjutkan' : 'Mulai ' + esc(actionLabel)}</button></div></div>`;
+    modal.onclick = e => { if (e.target === modal || e.target.closest?.('[data-close]')) modal.remove(); };
+    const goBtn = modal.querySelector('#bldConfirmGoBtn');
+    const kcInput = modal.querySelector('#bldConfirmKcPass');
+    const kcErr = modal.querySelector('#bldConfirmKcErr');
+    const runStart = async () => {
+      if (kcInput) {
+        const pw = kcInput.value || '';
+        if (!pw) {
+          if (kcErr) { kcErr.textContent = 'Isi password login Mac dulu.'; kcErr.style.display = 'block'; }
+          kcInput.focus();
+          return;
+        }
+        goBtn.disabled = true;
+        goBtn.textContent = 'Membuka Keychain...';
+        if (kcErr) kcErr.style.display = 'none';
+        try {
+          const kr = await (await fetch('http://127.0.0.1:8765/build/mac-keychain', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: pw })
+          })).json();
+          if (!kr.ok) {
+            if (kcErr) { kcErr.textContent = kr.error || 'Password keychain Mac salah.'; kcErr.style.display = 'block'; }
+            goBtn.disabled = false;
+            goBtn.textContent = (macLow || winLow) ? 'Tetap Lanjutkan' : 'Mulai ' + actionLabel;
+            kcInput.focus();
+            kcInput.select();
+            return;
+          }
+        } catch (e) {
+          if (kcErr) { kcErr.textContent = String(e); kcErr.style.display = 'block'; }
+          goBtn.disabled = false;
+          goBtn.textContent = (macLow || winLow) ? 'Tetap Lanjutkan' : 'Mulai ' + actionLabel;
+          return;
+        }
+      }
       modal.remove();
       try {
         const r = await fetch('http://127.0.0.1:8765/build/start', {
@@ -3897,6 +4273,11 @@
         pollBuildStatus();
       } catch (e) { appendBuildLog('ERROR', String(e)); }
     };
+    goBtn.onclick = runStart;
+    if (kcInput) {
+      kcInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runStart(); } });
+      setTimeout(() => kcInput.focus(), 50);
+    }
     document.body.appendChild(modal);
   }
   document.querySelectorAll('.bld-quick-run').forEach(btn => {
@@ -3982,7 +4363,23 @@
     }, 250);
   }
 
+  async function showIpaAudit(filePath) {
+    const card = document.getElementById('ipaAuditCard');
+    if (!card || !filePath) return;
+    card.classList.remove('hidden');
+    card.textContent = 'Memeriksa isi .ipa...';
+    try {
+      const r = await fetch(`http://127.0.0.1:8765/ipa-audit?path=${encodeURIComponent(filePath)}`, { cache: 'no-store' });
+      const d = await r.json();
+      if (!d.ok) { card.textContent = `Audit gagal: ${d.error || 'unknown'}`; return; }
+      const sig = d.has_codesig ? '<span style="color:#065F46;font-weight:700;">✓ Signed</span>' : '<span style="color:#991B1B;font-weight:700;">✕ Unsigned</span>';
+      const prov = d.has_provision ? `<span style="color:#065F46;font-weight:700;">✓ ${esc(d.provision_name || 'Provision')}</span>${d.provision_expires ? ` (exp ${esc(d.provision_expires)})` : ''}` : '<span style="color:#991B1B;font-weight:700;">✕ No Provision</span>';
+      card.innerHTML = `<div><strong>${esc(d.name)}</strong> • <span style="padding:1px 6px;border-radius:99px;background:#EFF6FF;color:#1D4ED8;font-weight:700;">${esc(d.config)}</span> • ${d.disk_mb} MB (${esc(d.zip_method)}, ${d.uncompressed_mb} MB raw)</div><div>Bundle: <code>${esc(d.bundle_id)}</code> • v${esc(d.version)} (${esc(d.build_version)}) • Bin: ${d.binary_mb} MB</div><div>${sig} • ${prov}</div>`;
+    } catch (e) { card.textContent = String(e); }
+  }
+
   async function installIpaPath(filePath) {
+    showIpaAudit(filePath);
     const name = filePath.split(/[\\/]/).pop();
     ipaStatus.textContent = `Memulai install ${name}...`;
     ipaStatus.className = 'status';
@@ -4233,7 +4630,7 @@
             </button>
           </div>
         </label>
-        <label style="font-size:11px;font-weight:700;color:#475569;display:flex;flex-direction:column;gap:4px;">Mac Keychain Password <span id="macKcBadge" style="font-weight:600;color:#64748B;">(memory-only, untuk unlock CodeSign)</span>
+        <label style="font-size:11px;font-weight:700;color:#475569;display:flex;flex-direction:column;gap:4px;">Mac Keychain Password <span id="macKcBadge" style="font-weight:600;color:#64748B;">(disimpan terenkripsi Windows DPAPI — cukup sekali)</span>
           <input id="macCfgKcPass" type="password" placeholder="Kosongkan jika sudah pakai env MAC_KEYCHAIN_PASS" style="padding:7px 10px;border:1px solid #CBD5E1;border-radius:8px;font-size:12px;">
         </label>
         <div id="macCfgStatus" style="font-size:11.5px;min-height:18px;color:#475569;"></div>
@@ -4282,7 +4679,7 @@
         $('macCfgWork').value = c.mac_work_root || '~/UE5/Builds';
         $('macCfgEng').value = c.mac_engine_root || '';
         const kcB = $('macKcBadge');
-        if (kcB) kcB.textContent = c.keychain_ready ? '(● Siap di memori — tidak disimpan ke disk)' : '(memory-only, untuk unlock CodeSign)';
+        if (kcB) kcB.textContent = c.keychain_ready ? '(● Tersimpan terenkripsi Windows DPAPI)' : '(disimpan terenkripsi Windows DPAPI — cukup sekali)';
         $('macCfgKcPass').value = '';
         st.textContent = '';
         detectLive();

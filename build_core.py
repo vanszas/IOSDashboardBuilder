@@ -522,9 +522,39 @@ def preflight_check(profile: dict, platform: str = "IOS", action: str = "package
         except Exception:
             pass
 
+    # 7. Mac Keychain ready check for signing (checks live Mac state + in-memory password)
+    kc_mem = has_keychain_pass()
+    kc_live = False
+    kc_detail = ""
+    if not is_win and action == "package":
+        mac_cfg = mac or load_mac_config()
+        kc_live, kc_detail = _is_mac_keychain_unlocked(mac_cfg)
+        if kc_live:
+            checks.append({
+                "ok": True,
+                "level": "ok",
+                "title": "Mac Keychain Terbuka (CodeSign Siap)",
+                "detail": "login.keychain-db terverifikasi terbuka di sesi SSH Mac.",
+            })
+        elif kc_mem:
+            checks.append({
+                "ok": True,
+                "level": "ok",
+                "title": "Mac Keychain Siap (Auto-Unlock)",
+                "detail": "Password tersimpan di memori sesi — keychain otomatis dibuka saat Package.",
+            })
+        else:
+            checks.append({
+                "ok": False,
+                "level": "err",
+                "title": "Mac Keychain Terkunci (SSH)",
+                "detail": f"login.keychain-db terkunci di sesi SSH ({kc_detail}). Isi password login Mac di bawah.",
+            })
+    kc_ready = kc_live or kc_mem
+
     has_err = any(c["level"] == "err" for c in checks)
     has_warn = any(c["level"] == "warn" for c in checks)
-    return {"ok": not has_err, "has_warn": has_warn, "checks": checks}
+    return {"ok": not has_err, "has_warn": has_warn, "keychain_ready": kc_ready, "checks": checks}
 
 
 def _extract_missing_engine_paths(lines: list[str], mac_up_root: str) -> list[str]:
@@ -586,20 +616,103 @@ def classify_log_line(line: str) -> str:
 
 
 _MEM_KEYCHAIN_PASS: str = ""
+_DPAPI_FILE = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "IOSDashboard" / "mac_kc.dpapi"
+
+
+def _dpapi_protect(data: bytes) -> bytes | None:
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(data, len(data))
+    in_blob = DATA_BLOB(len(data), buf)
+    out_blob = DATA_BLOB()
+    if not ctypes.windll.crypt32.CryptProtectData(ctypes.byref(in_blob), "IOSDashboard", None, None, None, 0x1, ctypes.byref(out_blob)):
+        return None
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+
+
+def _dpapi_unprotect(blob: bytes) -> bytes | None:
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(blob, len(blob))
+    in_blob = DATA_BLOB(len(blob), buf)
+    out_blob = DATA_BLOB()
+    if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0x1, ctypes.byref(out_blob)):
+        return None
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+
+
+def _get_keychain_pass() -> str:
+    global _MEM_KEYCHAIN_PASS
+    if _MEM_KEYCHAIN_PASS:
+        return _MEM_KEYCHAIN_PASS
+    env_pw = os.environ.get("MAC_KEYCHAIN_PASS") or ""
+    if env_pw:
+        return env_pw
+    if os.name == "nt" and _DPAPI_FILE.is_file():
+        try:
+            raw = _dpapi_unprotect(_DPAPI_FILE.read_bytes())
+            if raw:
+                _MEM_KEYCHAIN_PASS = raw.decode("utf-8")
+                return _MEM_KEYCHAIN_PASS
+        except Exception:
+            pass
+    return ""
 
 
 def set_mem_keychain_pass(pw: str) -> bool:
     global _MEM_KEYCHAIN_PASS
     _MEM_KEYCHAIN_PASS = pw or ""
-    return bool(_MEM_KEYCHAIN_PASS or os.environ.get("MAC_KEYCHAIN_PASS"))
+    if os.name == "nt":
+        try:
+            if _MEM_KEYCHAIN_PASS:
+                enc = _dpapi_protect(_MEM_KEYCHAIN_PASS.encode("utf-8"))
+                if enc:
+                    _DPAPI_FILE.parent.mkdir(parents=True, exist_ok=True)
+                    _DPAPI_FILE.write_bytes(enc)
+            elif _DPAPI_FILE.exists():
+                _DPAPI_FILE.unlink()
+        except Exception:
+            pass
+    return bool(_get_keychain_pass())
 
 
 def has_keychain_pass() -> bool:
-    return bool(_MEM_KEYCHAIN_PASS or os.environ.get("MAC_KEYCHAIN_PASS"))
+    return bool(_get_keychain_pass())
+
+
+def _is_mac_keychain_unlocked(mac: dict) -> tuple[bool, str]:
+    """Probe Mac login.keychain-db lock state over SSH (non-interactive)."""
+    cmd = _ssh_base(mac) + ["security show-keychain-info \"$HOME/Library/Keychains/login.keychain-db\" 2>&1"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=8, creationflags=CREATE_NO_WINDOW)
+        if r.returncode == 0:
+            return True, "unlocked"
+        out = ((r.stderr or "") + " " + (r.stdout or "")).strip()
+        return False, out[:140] or "locked"
+    except Exception as exc:
+        return False, str(exc)[:140]
 
 
 def _unlock_mac_keychain(mac: dict) -> tuple[bool, str]:
-    pw = _MEM_KEYCHAIN_PASS or os.environ.get("MAC_KEYCHAIN_PASS") or ""
+    pw = _get_keychain_pass()
     if not pw:
         return False, "no_pass"
     # Send raw UTF-8 bytes without Windows CRLF so macOS never receives a trailing '\r'
@@ -621,18 +734,36 @@ def _unlock_mac_keychain(mac: dict) -> tuple[bool, str]:
         return False, str(exc)[:140]
 
 
-def _wrap_mac_app_to_ipa(mac: dict, out_mac_shell: str, platform: str, proj_name: str) -> tuple[bool, str]:
-    # Wrap archived .app into .ipa on Mac so Modern Xcode Development builds update <proj_name>.ipa
+def _wrap_mac_app_to_ipa(mac: dict, out_mac_shell: str, platform: str, proj_name: str, mac_up: str = "", config: str = "Development") -> tuple[bool, str]:
+    # Wrap validly signed .app into .ipa on Mac (supports Development and Shipping/Test app names).
+    app_stem = proj_name if config == "Development" else f"{proj_name}-{platform}-{config}"
     wrap_cmd = (
         f"OUT_PLAT=\"{out_mac_shell}/{platform}\"; "
-        f"APP=\"$OUT_PLAT/{proj_name}.app\"; "
+        f"APP=\"$OUT_PLAT/{app_stem}.app\"; "
+        f"if [ ! -d \"$APP\" ]; then APP=\"$OUT_PLAT/{proj_name}.app\"; fi; "
+        f"if [ ! -d \"$APP\" ]; then APP=$(find \"{out_mac_shell}\" -maxdepth 3 -name '{app_stem}.app' 2>/dev/null | head -n 1); fi; "
         f"if [ ! -d \"$APP\" ]; then APP=$(find \"{out_mac_shell}\" -maxdepth 3 -name '{proj_name}.app' 2>/dev/null | head -n 1); fi; "
+        f"if [ -n \"$APP\" ] && [ -d \"$APP\" ] && ! codesign --verify --deep --strict \"$APP\" >/dev/null 2>&1; then "
+        f"  UP={json.dumps(mac_up)}; "
+        f"  if [ -z \"$UP\" ] || [ ! -f \"$UP\" ]; then UP=$(find \"$HOME/UE5\" \"$HOME/Project\" \"$HOME/UnrealEngine\" -maxdepth 3 -name '{proj_name}.uproject' 2>/dev/null | head -n 1); fi; "
+        f"  STAGED=\"\"; "
+        f"  if [ -n \"$UP\" ]; then "
+        f"    STAGED=\"$(dirname \"$UP\")/Saved/StagedBuilds/{platform}/{app_stem}.app\"; "
+        f"    if [ ! -d \"$STAGED\" ]; then STAGED=\"$(dirname \"$UP\")/Saved/StagedBuilds/{platform}/{proj_name}.app\"; fi; "
+        f"  fi; "
+        f"  if [ -n \"$STAGED\" ] && [ -d \"$STAGED\" ] && codesign --verify --deep --strict \"$STAGED\" >/dev/null 2>&1; then "
+        f"    echo \"INFO: Archived app unsigned -> fallback to signed $STAGED\"; "
+        f"    APP=\"$STAGED\"; "
+        f"  else "
+        f"    echo 'UNSIGNED_APP'; exit 0; "
+        f"  fi; "
+        f"fi; "
         f"if [ -z \"$APP\" ] || [ ! -d \"$APP\" ]; then echo 'NO_APP'; exit 0; fi; "
         f"mkdir -p \"$OUT_PLAT\"; "
         f"TMP=$(mktemp -d /tmp/ipa_wrap_XXXXXX); "
         f"mkdir -p \"$TMP/Payload\"; "
         f"cp -R \"$APP\" \"$TMP/Payload/\"; "
-        f"IPA=\"$OUT_PLAT/{proj_name}.ipa\"; "
+        f"IPA=\"$OUT_PLAT/{app_stem}.ipa\"; "
         f"rm -f \"$IPA\"; "
         f"(cd \"$TMP\" && zip -qry \"$IPA\" Payload); "
         f"rm -rf \"$TMP\"; "
@@ -917,16 +1048,25 @@ class BuildRunner:
                             self._emit_log("INFO", msg)
             elif self.attached:
                 st_after = mac_storage(mac)
+                saw_ok = any(("exitcode=0" in l.lower() or "build successful" in l.lower()) for l in self._seen_remote_lines)
                 with self.lock:
                     self.running = False
                     self.attached = False
-                    self.current_step = "Selesai (Auto-Detected)"
-                    self.percent = 100
-                    self.step_states = ["Done"] * 6
+                    if saw_ok:
+                        self.current_step = "Selesai (Auto-Detected)"
+                        self.percent = 100
+                        self.step_states = ["Done"] * 6
+                    else:
+                        self.current_step = "Idle"
+                        self.percent = 0
+                        self.step_states = ["Idle"] * 6
                     if st_after.get("ok"):
                         self.mac_disk_after_gb = st_after["avail_gb"]
                         self.mac_disk_after = st_after["summary"]
-                self._emit_log("SUCCESS", "Build remote di Mac selesai.")
+                if saw_ok:
+                    self._emit_log("SUCCESS", "Build remote di Mac selesai.")
+                else:
+                    self._emit_log("INFO", "Proses remote Mac berhenti tanpa status selesai.")
                 if st_after.get("ok"):
                     self._emit_log("INFO", f"Mac Storage After: {st_after['summary']}")
                 self._emit_event("FINISHED", "Build remote di Mac selesai")
@@ -1113,6 +1253,23 @@ class BuildRunner:
                 self._set_step(1, "Done", 20)
                 self._set_step(2, "Running", 35)
                 self._emit_log("INFO", f"Menjalankan: {' '.join(cmd)}")
+            elif action == "engine" and platform in ("IOS", "TVOS", "VisionOS"):
+                proj_name = prof["name"]
+                up_dir = Path(uproject).parent
+                win_eng_root = Path(prof.get("win_engine_root") or up_dir.parent)
+                build_bat = win_eng_root / "Engine" / "Build" / "BatchFiles" / "Build.bat"
+                if not build_bat.is_file():
+                    self._set_step(2, "Error", 20)
+                    self._emit_log("ERROR", f"Build.bat tidak ditemukan: {build_bat}")
+                    self._emit_event("FAILED", "Build.bat tidak ditemukan")
+                    return
+                cmd = [
+                    str(build_bat), proj_name, platform, config,
+                    f"-Project={uproject}", "-Progress", "-NoHotReloadFromIDE",
+                ]
+                self._set_step(1, "Running", 20)
+                self._set_step(2, "Running", 35)
+                self._emit_log("INFO", f"[Modular] Windows→Mac Remote Compile ({platform} {config}): {' '.join(cmd)}")
             else:
                 proj_name = prof["name"]
                 cfg_eng = prof.get("mac_engine_root") or mac.get("mac_engine_root", "")
@@ -1236,25 +1393,41 @@ class BuildRunner:
                         f"  if [ -d \"$par/obj\" ]; then rm -rf \"$uo\" \"$par/uatbin\" && echo \"INFO: Removed duplicate $uo\"; fi; "
                         f"done; "
                         f"FLAGS={json.dumps(mac_flags)}; "
-                        f"if [ -x \"$UP_ROOT/Engine/Binaries/Mac/UnrealEditor-Cmd\" ]; then "
+                        f"if [ {json.dumps(action)} = 'package' ] && [ -x \"$UP_ROOT/Engine/Binaries/Mac/UnrealEditor-Cmd\" ]; then "
                         f"  FLAGS=$(echo \"$FLAGS\" | sed 's/-build /-nobuild /g'); "
                         f"  echo 'INFO: [Modular] MacCook UnrealEditor-Cmd ditemukan -> auto-switching -build to -nobuild'; "
                         f"fi; "
                         f"COOK_DIR=\"$(dirname \"$UP\")/Saved/Cooked/{platform}\"; "
-                        f"if [ -d \"$COOK_DIR\" ] && [ -n \"$(ls -A \"$COOK_DIR\" 2>/dev/null)\" ]; then "
+                        f"if [ {json.dumps(action)} = 'package' ] && [ -d \"$COOK_DIR\" ] && [ -n \"$(ls -A \"$COOK_DIR\" 2>/dev/null)\" ]; then "
                         f"  FLAGS=$(echo \"$FLAGS\" | sed 's/-cook /-skipcook /g'); "
                         f"  echo \"INFO: [Auto-Resume] Saved/Cooked/{platform} ditemukan di Mac -> otomatis pakai -skipcook\"; "
                         f"fi; "
                         f"\"$UAT\" BuildCookRun -project=\"$UP\" -platform={platform} -clientconfig={config} "
                         f"$FLAGS -unattended -utf8output"
                     )
-                    self._set_step(1, "Running", 20)
+                    kc_pw_for_session = ""
                     if action == "package" and has_keychain_pass():
-                        ok_kc, kc_msg = _unlock_mac_keychain(mac)
-                        if ok_kc:
-                            self._emit_log("SUCCESS", "Mac login.keychain-db berhasil dibuka (CodeSign siap).")
-                        else:
-                            self._emit_log("WARN", f"Gagal unlock keychain Mac: {kc_msg}")
+                        kc_pw_for_session = _get_keychain_pass()
+                        remote_cmd = (
+                            "IFS= read -r KC_PW || true; "
+                            "KC_PW=$(printf '%s' \"$KC_PW\" | tr -d '\\r\\n'); "
+                            "KC_DB=\"$HOME/Library/Keychains/login.keychain-db\"; "
+                            "if [ -n \"$KC_PW\" ] && security unlock-keychain -p \"$KC_PW\" \"$KC_DB\"; then "
+                            "  security set-keychain-settings -t 7200 -u \"$KC_DB\" || true; "
+                            "  if security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k \"$KC_PW\" \"$KC_DB\" >/dev/null 2>&1; then "
+                            "    echo 'INFO: [Keychain] partition-list OK (codesign diizinkan)'; "
+                            "  else "
+                            "    echo 'WARN: [Keychain] set-key-partition-list gagal (cek ACL private key di Keychain Access)'; "
+                            "  fi; "
+                            "  echo 'INFO: [Keychain] login.keychain-db terbuka di sesi SSH Build'; "
+                            "else "
+                            "  echo 'WARN: [Keychain] gagal unlock login.keychain-db di sesi SSH Build'; "
+                            "fi; "
+                            "unset KC_PW; "
+                            + remote_cmd
+                        )
+                        self._emit_log("INFO", "Unlock Mac login.keychain-db langsung di sesi SSH yang sama dengan Build...")
+                    self._set_step(1, "Running", 20)
                     self._emit_log("INFO", f"Menjalankan RunUAT modular di Mac ({mac['host']})...")
                 cmd = _ssh_base(mac) + [remote_cmd]
 
@@ -1268,14 +1441,16 @@ class BuildRunner:
             if platform != "Win64":
                 mac_root_for_heal = locals().get("mac_up_root", "") or ""
             win_root_for_heal = Path(prof.get("win_engine_root") or Path(uproject).parent.parent)
+            kc_stdin_pw = locals().get("kc_pw_for_session", "") or ""
 
             rc = 1
-            max_attempts = 4 if platform != "Win64" else 1
+            max_attempts = 4 if (platform != "Win64" and action != "engine") else 1
             self.heal_max = max_attempts - 1
             for attempt in range(max_attempts):
                 attempt_lines: list[str] = []
                 self.proc = subprocess.Popen(
                     cmd,
+                    stdin=subprocess.PIPE if kc_stdin_pw else None,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
@@ -1283,6 +1458,17 @@ class BuildRunner:
                     errors="replace",
                     creationflags=CREATE_NO_WINDOW,
                 )
+                if kc_stdin_pw and self.proc.stdin is not None:
+                    try:
+                        self.proc.stdin.write(kc_stdin_pw + "\n")
+                        self.proc.stdin.flush()
+                    except Exception:
+                        pass
+                    finally:
+                        try:
+                            self.proc.stdin.close()
+                        except Exception:
+                            pass
                 assert self.proc.stdout is not None
                 for raw_ln in self.proc.stdout:
                     if self.stop_requested:
@@ -1307,6 +1493,8 @@ class BuildRunner:
                     elif "[auto-resume]" in low and "-skipcook" in low:
                         self._set_step(3, "Done", max(self.percent, 70))
                     elif "stage" in low or "package" in low or "archive" in low:
+                        self._set_step(1, "Done", max(self.percent, 72))
+                        self._set_step(2, "Done", max(self.percent, 75))
                         self._set_step(3, "Done", 78)
                         self._set_step(4, "Running", 85)
                     self._emit_log(classify_log_line(ln), ln)
@@ -1379,9 +1567,43 @@ class BuildRunner:
 
             if rc != 0:
                 self._set_step(4, "Error", self.percent)
-                self._emit_log("ERROR", f"Build gagal dengan exit code {rc}.")
-                self._emit_event("FAILED", f"Exit code {rc}")
+                if rc == 103 and action == "package" and platform != "Win64":
+                    tgt = prof["name"] if config == "Development" else f"{prof['name']}-{platform}-{config}"
+                    self._emit_log("ERROR", f"Target {tgt}.target belum ada di Mac (ExitCode=103). Jalankan 'Build Engine / Target' ({config}) dulu sebelum Package.")
+                    self._emit_event("FAILED", f"Missing {tgt}.target — jalankan Build Engine ({config}) dulu")
+                else:
+                    self._emit_log("ERROR", f"Build gagal dengan exit code {rc}.")
+                    self._emit_event("FAILED", f"Exit code {rc}")
                 return
+
+            if action == "engine" and platform in ("IOS", "TVOS", "VisionOS"):
+                proj_name = prof["name"]
+                cfg_up = prof.get("mac_uproject") or ""
+                win_up_path = Path(uproject)
+                win_drive = win_up_path.drive.replace(":", "")
+                win_rel = str(win_up_path.parent).replace("\\", "/")
+                if ":" in win_rel:
+                    win_rel = win_rel.split(":", 1)[1].lstrip("/")
+                pc_name = os.environ.get("COMPUTERNAME", "")
+                tgt_base = proj_name if config == "Development" else f"{proj_name}-{platform}-{config}"
+                sync_bin_cmd = (
+                    f"DST_UP={json.dumps(cfg_up)}; "
+                    f"if [ -z \"$DST_UP\" ] || [ ! -f \"$DST_UP\" ]; then DST_UP=$(find \"$HOME/UE5\" \"$HOME/Project\" \"$HOME/UnrealEngine\" -maxdepth 3 -name '{proj_name}.uproject' 2>/dev/null | head -n 1); fi; "
+                    f"SRC_DIR=\"$HOME/UE5/Builds/{pc_name}/{win_drive}/{win_rel}/Binaries/{platform}\"; "
+                    f"if [ -n \"$DST_UP\" ] && [ -d \"$SRC_DIR\" ]; then "
+                    f"  DST_DIR=\"$(dirname \"$DST_UP\")/Binaries/{platform}\"; "
+                    f"  if [ \"$SRC_DIR\" != \"$DST_DIR\" ] && [ -f \"$SRC_DIR/{tgt_base}\" ]; then "
+                    f"    mkdir -p \"$DST_DIR\" && cp -f \"$SRC_DIR/{tgt_base}\" \"$SRC_DIR/{tgt_base}.stub\" \"$SRC_DIR/{tgt_base}.target\" \"$DST_DIR/\" 2>/dev/null || cp -f \"$SRC_DIR/{tgt_base}\" \"$DST_DIR/\"; "
+                    f"    echo \"SYNC_OK:$DST_DIR\"; "
+                    f"  else echo 'SYNC_SKIP'; fi; "
+                    f"else echo \"SYNC_MISS:$SRC_DIR\"; fi"
+                )
+                sr_bin = subprocess.run(_ssh_base(mac) + [sync_bin_cmd], capture_output=True, text=True, timeout=30, creationflags=CREATE_NO_WINDOW)
+                out_bin = (sr_bin.stdout or "").strip()
+                if "SYNC_OK:" in out_bin:
+                    self._emit_log("SUCCESS", f"[Modular] Auto-sync binary {platform} terbaru ke folder Package Mac selesai.")
+                elif "SYNC_MISS:" in out_bin:
+                    self._emit_log("WARN", f"[Modular] Folder remote binary tidak ditemukan untuk auto-sync: {out_bin}")
 
             codesign_failed = any(("errsecinternalcomponent" in l.lower() or "command codesign failed" in l.lower()) for l in attempt_lines)
             if codesign_failed and platform != "Win64" and action == "package":
@@ -1389,14 +1611,19 @@ class BuildRunner:
                 self._emit_log("ERROR", "CodeSign gagal (errSecInternalComponent): login.keychain-db Mac terkunci. Isi 'Mac Keychain Password' di Setup Mac (Modular) lalu ulangi Package.")
                 self._emit_event("FAILED", "CodeSign gagal — Mac keychain terkunci")
                 return
+            self._set_step(1, "Done", max(self.percent, 88))
+            self._set_step(2, "Done", max(self.percent, 89))
+            self._set_step(3, "Done", max(self.percent, 89))
             self._set_step(4, "Done", 90)
             if platform != "Win64" and action == "package" and out_win:
                 self._set_step(5, "Running", 93)
                 ok_ipa, ipa_info = False, ""
                 if platform in ("IOS", "TVOS", "VisionOS"):
-                    self._emit_log("INFO", f"Membungkus {prof['name']}.app → {prof['name']}.ipa di Mac...")
-                    ok_ipa, ipa_info = _wrap_mac_app_to_ipa(mac, out_mac_shell, platform, prof["name"])
+                    app_stem = prof["name"] if config == "Development" else f"{prof['name']}-{platform}-{config}"
+                    self._emit_log("INFO", f"Mengompresi & membungkus {app_stem}.app → {app_stem}.ipa di Mac (tunggu ~20-40 dtk)...")
+                    ok_ipa, ipa_info = _wrap_mac_app_to_ipa(mac, out_mac_shell, platform, prof["name"], prof.get("mac_uproject") or "", config)
                     if ok_ipa:
+                        self._set_step(5, "Running", 96)
                         self._emit_log("SUCCESS", f"IPA dibuat di Mac: {ipa_info}")
                     else:
                         self._emit_log("WARN", f"Wrap IPA dilewati: {ipa_info}")
@@ -1407,9 +1634,10 @@ class BuildRunner:
                 if ok_ipa:
                     dest_dir = Path(out_win) / platform
                     dest_dir.mkdir(parents=True, exist_ok=True)
-                    dest_file = dest_dir / f"{prof['name']}.ipa"
+                    ipa_name = Path(ipa_info).name if ipa_info else f"{prof['name']}.ipa"
+                    dest_file = dest_dir / ipa_name
                     self._emit_log("INFO", f"Auto-Pull IPA dari Mac → Windows ({dest_file})...")
-                    remote_src = f"{mac['user']}@{mac['host']}:{out_mac_shell.replace('$HOME', '~')}/{platform}/{prof['name']}.ipa"
+                    remote_src = f"{mac['user']}@{mac['host']}:{out_mac_shell.replace('$HOME', '~')}/{platform}/{ipa_name}"
                     scp_cmd.extend([remote_src, str(dest_file)])
                 else:
                     Path(out_win).mkdir(parents=True, exist_ok=True)
